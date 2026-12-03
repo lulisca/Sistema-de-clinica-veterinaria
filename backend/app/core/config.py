@@ -28,6 +28,7 @@ class Settings:
     _location_retention = os.getenv('LOCATION_RETENTION_MINUTES')
     location_retention_minutes = int(_location_retention) if _location_retention else None
     min_samples_for_estimate = int(os.getenv('MIN_SAMPLES_FOR_ESTIMATE', '3'))
+    min_plausible_service_minutes = float(os.getenv('MIN_PLAUSIBLE_SERVICE_MINUTES', '1'))
     allow_mocked_estimates = env_bool('ALLOW_MOCKED_ESTIMATES', False)
     cors_origins = [x.strip() for x in os.getenv('CORS_ORIGINS', '*').split(',') if x.strip()]
 
