@@ -12,7 +12,7 @@ A execucao automatizada mais recente terminou com **55 testes aprovados**. A jor
 |---|---|---|---|---|---|---|---|
 | AUTO-01 | Suite automatizada - 55 testes | `0fd8c67` | Nenhuma divergencia automatizada observada | - | Aprovado | Nao aplicavel | `55 passed in 54.50s` |
 | CT20-01 | CT20 externo | `0fd8c67` | Nenhum defeito no smoke nao destrutivo de frontend, SPA, API, health, CORS, login e leitura da fila | - | Aprovado | Nao aplicavel | Oito verificacoes externas aprovadas |
-| E2E-01 | CT19 | `3e2e853` | Duracao `SYSTEM` de 0,1 minuto entra na base e pode contaminar a estimativa F1 | Media | Acatado para triagem do backend | A definir em branch propria | Aguardando correcao e regressao F1 |
+| E2E-01 | CT19 | `3e2e853` | Duracao `SYSTEM` de 0,1 minuto entra na base e pode contaminar a estimativa F1 | Media | Acatado para triagem do backend | Corrigido: `finish_service` (`backend/app/api/router.py`) so grava amostra `SYSTEM` quando a duracao real atinge `MIN_PLAUSIBLE_SERVICE_MINUTES` (padrao 1 min); commit pendente | Regressao automatizada adicionada (`test_f1_finish_with_implausible_duration_does_not_add_sample`, 56 testes aprovados); reteste manual do CT19 ainda pendente |
 | E2E-02 | CT19 | `3e2e853` | Caso concluido apresenta mensagem incorreta e mantem acoes de aviso | Baixa | Acatado para triagem do frontend | A definir em branch propria | Aguardando correcao visual |
 | E2E-03 | CT19 | `3e2e853` | Proximo paciente recebe faixa de estimativa 0-0, prejudicando o indicador `inside_range` | Baixa | Acatado para triagem do backend/F1 | A definir em branch propria | Aguardando correcao e regressao F1 |
 

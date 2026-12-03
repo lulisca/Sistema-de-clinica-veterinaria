@@ -327,13 +327,15 @@ def finish_service(entry_id:int,db:Session=Depends(get_db),user=STAFF):
     if q.status!='IN_SERVICE' or not q.started_at: raise HTTPException(409,'Entry is not in service')
     q.status='COMPLETED'; q.finished_at=datetime.now(timezone.utc)
     start=q.started_at if q.started_at.tzinfo else q.started_at.replace(tzinfo=timezone.utc)
-    duration=max(.1,(q.finished_at-start).total_seconds()/60)
-    db.add(ServiceDurationSample(appointment_type=q.appointment_type,duration_minutes=duration,source='SYSTEM',observed_at=q.finished_at,note=f'QueueEntry {q.id}'))
+    duration=(q.finished_at-start).total_seconds()/60
+    plausible=duration>=settings.min_plausible_service_minutes
+    if plausible:
+        db.add(ServiceDurationSample(appointment_type=q.appointment_type,duration_minutes=duration,source='SYSTEM',observed_at=q.finished_at,note=f'QueueEntry {q.id}'))
     for alloc in db.scalars(select(ResourceAllocation).where(ResourceAllocation.queue_entry_id==q.id,ResourceAllocation.ended_at.is_(None))).all(): alloc.ended_at=q.finished_at
     if q.appointment_id:
         appt=db.get(Appointment,q.appointment_id)
         if appt: appt.status='COMPLETED'
-    audit(db,'QueueEntry',q.id,'FINISH',user.id,{'duration_minutes':duration}); db.commit(); db.refresh(q)
+    audit(db,'QueueEntry',q.id,'FINISH',user.id,{'duration_minutes':duration,'sample_recorded':plausible}); db.commit(); db.refresh(q)
     recalculate_waiting_estimates(db, 'SERVICE_FINISHED')
     return q
 
