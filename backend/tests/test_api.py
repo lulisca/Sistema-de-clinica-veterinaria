@@ -1,5 +1,8 @@
 from datetime import datetime, timedelta, timezone
 
+from app.core.database import SessionLocal
+from app.models.domain import QueueEntry
+
 
 def create_basic(client, headers):
     tutor = client.post('/api/tutors', json={'name':'Lucas Tutor','contact':'x'}, headers=headers).json()
@@ -150,6 +153,10 @@ def test_f1_finish_recalculates_remaining_and_adds_system_sample(client,receptio
     q2=client.post('/api/walk-ins',json={'animal_id':a2['id'],'appointment_type':'CONSULTATION'},headers=reception_headers).json()
 
     assert client.post(f"/api/queue/{q1['id']}/start",headers=reception_headers).status_code==200
+    with SessionLocal() as db:
+        entry=db.get(QueueEntry,q1['id'])
+        entry.started_at=datetime.now(timezone.utc)-timedelta(minutes=25)
+        db.commit()
     history_before=client.get(f"/api/queue/{q2['id']}/estimates",headers=reception_headers).json()
     assert client.post(f"/api/queue/{q1['id']}/finish",headers=reception_headers).status_code==200
     history_after=client.get(f"/api/queue/{q2['id']}/estimates",headers=reception_headers).json()
@@ -158,7 +165,21 @@ def test_f1_finish_recalculates_remaining_and_adds_system_sample(client,receptio
 
     readiness=client.get('/api/metrics/f1-readiness',headers=reception_headers).json()
     consultation=next(row for row in readiness['types'] if row['appointment_type']=='CONSULTATION')
-    assert consultation['sample_size']==6  # 5 field samples + 1 SYSTEM observation
+    assert consultation['sample_size']==6  # 5 field samples + 1 SYSTEM observation (25 min, plausible)
+
+
+def test_f1_finish_with_implausible_duration_does_not_add_sample(client,reception_headers):
+    """E2E-01: iniciar e finalizar em segundos nao pode contaminar a base da F1 com uma amostra SYSTEM implausivel."""
+    tutor,animal,vet=create_basic(client,reception_headers)
+    add_real_samples(client,reception_headers)
+    q=client.post('/api/walk-ins',json={'animal_id':animal['id'],'appointment_type':'CONSULTATION'},headers=reception_headers).json()
+
+    assert client.post(f"/api/queue/{q['id']}/start",headers=reception_headers).status_code==200
+    assert client.post(f"/api/queue/{q['id']}/finish",headers=reception_headers).status_code==200
+
+    readiness=client.get('/api/metrics/f1-readiness',headers=reception_headers).json()
+    consultation=next(row for row in readiness['types'] if row['appointment_type']=='CONSULTATION')
+    assert consultation['sample_size']==5  # so as 5 amostras de campo; a conclusao em segundos nao gera amostra SYSTEM
 
 
 def test_f1_metrics_and_history_expose_evidence(client,reception_headers):
