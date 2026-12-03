@@ -1,5 +1,9 @@
 # Sistema de clínica veterinária — Vila Nova EC
 
+**Apresentação final:** [pasta no Google Drive](https://drive.google.com/drive/folders/1lcHFyi7kbpH-kduoxaqRahDYhvCfexsT?usp=drive_link)
+
+**Site publicado:** https://clinica-veterinaria-mocha.vercel.app
+
 Projeto Integrador UNASP-EC: agenda e fila virtual para clínica veterinária, com estimativa de espera, aviso por deslocamento, prioridade autorizada e controle de recursos.
 
 ## Componentes
@@ -46,6 +50,13 @@ Consulte `backend/README.md` e `frontend/README.md`.
 ## Documentação
 
 O índice oficial está em `docs/README.md`. O uso de IA é consolidado exclusivamente em `docs/registro-de-ia.md`.
+
+Material de apoio da apresentação:
+
+- slides e arquivos: [pasta no Google Drive](https://drive.google.com/drive/folders/1lcHFyi7kbpH-kduoxaqRahDYhvCfexsT?usp=drive_link);
+- estrutura dos slides: `docs/07-encerramento/apresentacao/estrutura-dos-slides.md`;
+- roteiro da demonstração: `docs/07-encerramento/roteiro-da-demo.md`;
+- manual do usuário: `docs/07-encerramento/manual-do-usuario.md`.
 
 ## Protótipo de telas
 
