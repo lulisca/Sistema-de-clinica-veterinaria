@@ -39,6 +39,12 @@ Também existe recálculo manual para inspeção/teste por `POST /api/queue/{id}
 
 `MIN_SAMPLES_FOR_ESTIMATE` é configurável e funciona como uma **trava técnica**: abaixo dela, o backend retorna `insufficient_data` em vez de inventar um número. O valor não deve ser apresentado como comprovação estatística nem como substituto dos requisitos de coleta do projeto.
 
+## Limitação conhecida: faixa 0-0 com fila vazia (E2E-03)
+
+Quando o paciente é o próximo a ser chamado, a fila à frente está vazia e há veterinário livre, a simulação não tem nenhuma duração de outro paciente nem de atendimento em andamento para somar — o resultado é `p50=p90=0`. Isso é coerente com o modelo (espera projetada pela fila é mesmo zero), mas a espera real nunca é exatamente zero: existe o tempo entre a fila ficar livre e a recepção efetivamente chamar o paciente. Esse intervalo sempre marca `inside_range=false`, mesmo quando a previsão acertou na prática.
+
+Essa faixa **não é calibrada sobre esse intervalo** porque ele não é uma duração de atendimento — é tempo de operação da recepção, fora do escopo do que a F1 mede. Criar um piso artificial para "corrigir" o indicador sem dado real sobre esse intervalo repetiria o problema do C1 (estimativa não calibrada no dado de campo). A limitação fica declarada aqui em vez de mascarada por um número de gabinete; uma calibração real desse intervalo é trabalho futuro, condicionado a dado de campo real (ver seção de evolução abaixo).
+
 ## Evolução possível fora da entrega congelada
 
 - obter autorização para uma coleta real;
