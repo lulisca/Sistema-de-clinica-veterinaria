@@ -439,7 +439,7 @@ def _calculate_return_decision(db: Session, q: QueueEntry, safety_margin_minutes
             return_viable=None,
             return_feasibility='UNKNOWN',
             arrival_slack_minutes=None,
-            mode='NO_ESTIMATE',
+            mode='NOT_WAITING' if est['status'] == 'not_waiting' else 'NO_ESTIMATE',
             reason=est.get('message', 'Estimate unavailable'),
         )
 
@@ -622,7 +622,7 @@ def evaluate_notification(
     if not q:
         raise HTTPException(404, 'Queue entry not found')
     decision = _calculate_return_decision(db, q, safety_margin_minutes)
-    if decision.mode in {'NO_ESTIMATE', 'FIXED_NOTICE_NOT_CONFIGURED'}:
+    if decision.mode in {'NO_ESTIMATE', 'NOT_WAITING', 'FIXED_NOTICE_NOT_CONFIGURED'}:
         return NotificationDispatchOut(created=False, reason=decision.mode, decision=decision, notification=None)
     if not decision.should_notify_now:
         return NotificationDispatchOut(created=False, reason='NOT_DUE', decision=decision, notification=None)
