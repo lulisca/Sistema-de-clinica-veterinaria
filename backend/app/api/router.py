@@ -1,6 +1,8 @@
+import secrets
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import delete, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
@@ -12,12 +14,13 @@ from app.models.domain import (
 from app.schemas.domain import *
 from app.services.audit import audit
 from app.services.estimation import (
-    calculate_estimate, finalize_estimates, persist_estimate,
+    WAITING_STATUSES, calculate_estimate, finalize_estimates, persist_estimate,
     recalculate_waiting_estimates, sample_readiness,
 )
 
 router = APIRouter()
 STAFF = Depends(require_roles('RECEPTION','VETERINARIAN','ADMIN'))
+TUTOR = Depends(require_roles('TUTOR'))
 
 @router.get('/health')
 def health():
@@ -25,8 +28,9 @@ def health():
 
 @router.post('/auth/bootstrap', response_model=TokenOut)
 def bootstrap(payload: BootstrapIn, db: Session = Depends(get_db)):
-    if db.scalar(select(func.count(User.id))) > 0:
-        raise HTTPException(409, 'Bootstrap is allowed only when there are no users')
+    staff_roles = ('RECEPTION', 'VETERINARIAN', 'ADMIN')
+    if db.scalar(select(func.count(User.id)).where(User.role.in_(staff_roles))) > 0:
+        raise HTTPException(409, 'Bootstrap is allowed only when there are no staff users')
     user = User(name=payload.name, email=payload.email.lower(), password_hash=hash_password(payload.password), role=payload.role.upper())
     db.add(user); db.commit(); db.refresh(user)
     return TokenOut(access_token=create_access_token(user.id, user.role), role=user.role)
@@ -34,9 +38,99 @@ def bootstrap(payload: BootstrapIn, db: Session = Depends(get_db)):
 @router.post('/auth/login', response_model=TokenOut)
 def login(payload: LoginIn, db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(User.email == payload.email.lower()))
-    if not user or not verify_password(payload.password, user.password_hash):
+    if not user or not user.active or not verify_password(payload.password, user.password_hash):
         raise HTTPException(401, 'Invalid credentials')
     return TokenOut(access_token=create_access_token(user.id, user.role), role=user.role)
+
+@router.post('/auth/tutors/register', response_model=TokenOut, status_code=201)
+def register_tutor(payload: TutorRegisterIn, db: Session = Depends(get_db)):
+    email = payload.email.strip().lower()
+    if db.scalar(select(User.id).where(User.email == email)):
+        raise HTTPException(409, 'Email already registered')
+    user = User(
+        name=payload.name.strip(), email=email,
+        password_hash=hash_password(payload.password), role='TUTOR',
+    )
+    try:
+        db.add(user)
+        db.flush()
+        tutor = Tutor(user_id=user.id, name=user.name, contact=payload.contact)
+        db.add(tutor)
+        db.flush()
+        audit(db, 'Tutor', tutor.id, 'SELF_REGISTER', user.id)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, 'Email already registered')
+    return TokenOut(access_token=create_access_token(user.id, user.role), role=user.role)
+
+def _tutor_for_user(db: Session, user: User) -> Tutor:
+    tutor = db.scalar(select(Tutor).where(Tutor.user_id == user.id))
+    if not tutor:
+        raise HTTPException(404, 'Tutor profile not found')
+    return tutor
+
+@router.get('/tutor/me', response_model=TutorOut)
+def tutor_me(db: Session = Depends(get_db), user=TUTOR):
+    return _tutor_for_user(db, user)
+
+@router.get('/tutor/animals', response_model=list[AnimalOut])
+def list_tutor_animals(db: Session = Depends(get_db), user=TUTOR):
+    tutor = _tutor_for_user(db, user)
+    return list(db.scalars(select(Animal).where(Animal.tutor_id == tutor.id).order_by(Animal.name, Animal.id)).all())
+
+@router.post('/tutor/animals', response_model=AnimalOut, status_code=201)
+def create_tutor_animal(payload: TutorAnimalCreate, db: Session = Depends(get_db), user=TUTOR):
+    tutor = _tutor_for_user(db, user)
+    code = f'T-{tutor.id}-{secrets.token_hex(4).upper()}'
+    animal = Animal(tutor_id=tutor.id, code=code, species=payload.species.upper(), name=payload.name)
+    db.add(animal)
+    db.flush()
+    audit(db, 'Animal', animal.id, 'SELF_CREATE', user.id)
+    db.commit()
+    db.refresh(animal)
+    return animal
+
+@router.post('/tutor/queue', response_model=QueueOut, status_code=201)
+def create_tutor_queue_entry(payload: TutorQueueCreate, db: Session = Depends(get_db), user=TUTOR):
+    tutor = _tutor_for_user(db, user)
+    animal = db.get(Animal, payload.animal_id)
+    if not animal or animal.tutor_id != tutor.id:
+        raise HTTPException(404, 'Animal not found')
+    active = db.scalar(select(QueueEntry.id).where(
+        QueueEntry.animal_id == animal.id,
+        QueueEntry.status.in_(['WAITING', 'CALLED', 'RETURNING', 'READY', 'IN_SERVICE']),
+    ).limit(1))
+    if active:
+        raise HTTPException(409, 'Animal already has an active queue entry')
+    q = QueueEntry(
+        animal_id=animal.id,
+        appointment_type=payload.appointment_type.upper(),
+        species=animal.species,
+        symptoms=payload.symptoms.strip(),
+    )
+    db.add(q)
+    db.flush()
+    audit(db, 'QueueEntry', q.id, 'TUTOR_SELF_ENTRY', user.id)
+    db.commit()
+    db.refresh(q)
+    recalculate_waiting_estimates(db, 'TUTOR_SELF_ENTRY')
+    return q
+
+@router.get('/tutor/queue', response_model=list[QueueOut])
+def list_tutor_queue_entries(db: Session = Depends(get_db), user=TUTOR):
+    # Atendimentos ainda ativos dos animais do tutor logado. Serve para ele achar
+    # o link de acompanhamento (public_token) quando volta ao site.
+    tutor = _tutor_for_user(db, user)
+    return list(db.scalars(
+        select(QueueEntry)
+        .join(Animal, Animal.id == QueueEntry.animal_id)
+        .where(
+            Animal.tutor_id == tutor.id,
+            QueueEntry.status.in_(['WAITING', 'CALLED', 'RETURNING', 'READY', 'IN_SERVICE']),
+        )
+        .order_by(QueueEntry.checked_in_at.desc(), QueueEntry.id.desc())
+    ).all())
 
 @router.post('/tutors', response_model=TutorOut)
 def create_tutor(payload: TutorCreate, db: Session = Depends(get_db), user=STAFF):
@@ -150,6 +244,32 @@ def update_priority(entry_id:int,payload:PriorityUpdate,db:Session=Depends(get_d
     recalculate_waiting_estimates(db, 'PRIORITY_CHANGED')
     return q
 
+# O veterinário arrasta a fila e manda a lista inteira na ordem nova.
+# A regra de ordem continua a mesma (emergência, nível, check-in, ID): aqui só
+# gravamos o nível a partir da ordem. O primeiro recebe o maior nível; quem entra
+# depois chega com nível 0 e vai para o fim. Emergência fica fora e segue no topo.
+@router.put('/queue/order', response_model=list[QueueOut])
+def reorder_queue(payload: QueueOrderIn, db: Session = Depends(get_db), user=Depends(require_roles('VETERINARIAN', 'ADMIN'))):
+    ordenaveis = {e.id: e for e in db.scalars(select(QueueEntry).where(
+        QueueEntry.status.in_(WAITING_STATUSES), QueueEntry.emergency.is_(False))).all()}
+    ids = payload.entry_ids
+    # A lista precisa ter exatamente quem está esperando agora; se a fila mudou, a tela recarrega.
+    if len(set(ids)) != len(ids) or set(ids) != set(ordenaveis):
+        raise HTTPException(409, 'Queue changed; reload and try again')
+    # Mesmos pacientes, mas outra pessoa pode ter mudado a ordem depois que a tela carregou.
+    ordem_atual = [e.id for e in sorted(ordenaveis.values(), key=lambda e: (-e.priority_level, e.checked_in_at, e.id))]
+    if payload.previous_ids is not None and payload.previous_ids != ordem_atual:
+        raise HTTPException(409, 'Queue changed; reload and try again')
+    for indice, entry_id in enumerate(ids):
+        q = ordenaveis[entry_id]
+        novo = len(ids) - indice
+        if q.priority_level != novo:
+            audit(db, 'QueueEntry', q.id, 'QUEUE_REORDER', user.id, {'from': q.priority_level, 'to': novo})
+            q.priority_level = novo
+    db.commit()
+    recalculate_waiting_estimates(db, 'QUEUE_REORDERED')
+    return [ordenaveis[i] for i in ids]
+
 @router.post('/queue/{entry_id}/estimate', response_model=EstimateOut)
 def recalc_estimate(entry_id:int,db:Session=Depends(get_db),user=STAFF):
     q=db.get(QueueEntry,entry_id)
@@ -207,13 +327,15 @@ def finish_service(entry_id:int,db:Session=Depends(get_db),user=STAFF):
     if q.status!='IN_SERVICE' or not q.started_at: raise HTTPException(409,'Entry is not in service')
     q.status='COMPLETED'; q.finished_at=datetime.now(timezone.utc)
     start=q.started_at if q.started_at.tzinfo else q.started_at.replace(tzinfo=timezone.utc)
-    duration=max(.1,(q.finished_at-start).total_seconds()/60)
-    db.add(ServiceDurationSample(appointment_type=q.appointment_type,duration_minutes=duration,source='SYSTEM',observed_at=q.finished_at,note=f'QueueEntry {q.id}'))
+    duration=(q.finished_at-start).total_seconds()/60
+    plausible=duration>=settings.min_plausible_service_minutes
+    if plausible:
+        db.add(ServiceDurationSample(appointment_type=q.appointment_type,duration_minutes=duration,source='SYSTEM',observed_at=q.finished_at,note=f'QueueEntry {q.id}'))
     for alloc in db.scalars(select(ResourceAllocation).where(ResourceAllocation.queue_entry_id==q.id,ResourceAllocation.ended_at.is_(None))).all(): alloc.ended_at=q.finished_at
     if q.appointment_id:
         appt=db.get(Appointment,q.appointment_id)
         if appt: appt.status='COMPLETED'
-    audit(db,'QueueEntry',q.id,'FINISH',user.id,{'duration_minutes':duration}); db.commit(); db.refresh(q)
+    audit(db,'QueueEntry',q.id,'FINISH',user.id,{'duration_minutes':duration,'sample_recorded':plausible}); db.commit(); db.refresh(q)
     recalculate_waiting_estimates(db, 'SERVICE_FINISHED')
     return q
 
@@ -319,7 +441,7 @@ def _calculate_return_decision(db: Session, q: QueueEntry, safety_margin_minutes
             return_viable=None,
             return_feasibility='UNKNOWN',
             arrival_slack_minutes=None,
-            mode='NO_ESTIMATE',
+            mode='NOT_WAITING' if est['status'] == 'not_waiting' else 'NO_ESTIMATE',
             reason=est.get('message', 'Estimate unavailable'),
         )
 
@@ -502,7 +624,7 @@ def evaluate_notification(
     if not q:
         raise HTTPException(404, 'Queue entry not found')
     decision = _calculate_return_decision(db, q, safety_margin_minutes)
-    if decision.mode in {'NO_ESTIMATE', 'FIXED_NOTICE_NOT_CONFIGURED'}:
+    if decision.mode in {'NO_ESTIMATE', 'NOT_WAITING', 'FIXED_NOTICE_NOT_CONFIGURED'}:
         return NotificationDispatchOut(created=False, reason=decision.mode, decision=decision, notification=None)
     if not decision.should_notify_now:
         return NotificationDispatchOut(created=False, reason='NOT_DUE', decision=decision, notification=None)
@@ -670,9 +792,9 @@ def f1_readiness(db:Session=Depends(get_db),user=STAFF):
     return F1ReadinessOut(
         minimum_configured=settings.min_samples_for_estimate,
         note=(
-            'MOCKED samples are enabled for development/presentation. Academic C1 validation remains pending.'
+            'MOCKED samples are enabled for the approved C1-MOCKED delivery and remain identified as non-real data.'
             if settings.allow_mocked_estimates
-            else 'MOCKED samples are excluded. Academic calibration requires an accepted field/system dataset.'
+            else 'MOCKED samples are excluded. Enable them explicitly or provide another eligible data source.'
         ),
         types=sample_readiness(db),
     )
