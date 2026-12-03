@@ -266,3 +266,25 @@ def test_location_capture_requires_server_retention_configuration(client, recept
     })
     assert r.status_code == 503
     assert 'LOCATION_RETENTION_MINUTES' in r.json()['detail']
+
+
+def test_completed_entry_has_no_return_decision_or_notice_actions(client, reception_headers):
+    """E2E-02: um caso concluido nao pode aparecer como 'sem estimativa' nem permitir aviso."""
+    _, _, q = _queue_with_samples(client, reception_headers)
+    assert client.post(f"/api/queue/{q['id']}/start", headers=reception_headers).status_code == 200
+    assert client.post(f"/api/queue/{q['id']}/finish", headers=reception_headers).status_code == 200
+
+    decision = client.get(
+        f"/api/queue/{q['id']}/return-decision?safety_margin_minutes=5",
+        headers=reception_headers,
+    ).json()
+    assert decision['mode'] == 'NOT_WAITING'
+    assert 'COMPLETED' in decision['reason']
+    assert decision['should_notify_now'] is False
+
+    evaluated = client.post(
+        f"/api/queue/{q['id']}/notifications/evaluate?safety_margin_minutes=5",
+        json={}, headers=reception_headers,
+    ).json()
+    assert evaluated['created'] is False
+    assert evaluated['reason'] == 'NOT_WAITING'

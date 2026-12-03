@@ -22,6 +22,7 @@ type Resultado = { tipo: 'sucesso' | 'erro' | 'info'; texto: string }
 const MOTIVOS_SEM_AVISO: Record<string, string> = {
   NOT_DUE: 'Ainda não é hora de avisar: a espera cobre o deslocamento e a margem.',
   NO_ESTIMATE: 'Sem estimativa de espera: não dá para decidir o momento do aviso.',
+  NOT_WAITING: 'Este caso não está mais aguardando retorno.',
   FIXED_NOTICE_NOT_CONFIGURED: 'O tutor está sem localização e a API não tem aviso por tempo fixo configurado.',
   RECEPTION_ACTION_REQUIRED: 'Há um aviso com falha. Registre a providência em Avisos antes de avisar de novo.',
   DUPLICATE_PREVENTED: 'Já existe um aviso aguardando a confirmação do tutor.',
@@ -33,6 +34,7 @@ const MODOS: Record<string, string> = {
   FIXED_NOTICE: 'Sem localização: vale o aviso por tempo fixo da clínica.',
   FIXED_NOTICE_NOT_CONFIGURED: 'Sem localização e sem aviso por tempo fixo configurado na API.',
   NO_ESTIMATE: 'Sem estimativa: faltam amostras deste tipo de atendimento.',
+  NOT_WAITING: 'Caso encerrado: sem decisão de retorno para este atendimento.',
 }
 
 export default function Detalhe() {
@@ -245,10 +247,14 @@ export default function Detalhe() {
               <div className="linha-dado"><span>Margem de segurança</span><span>{decisao.safety_margin_minutes} min</span></div>
               <div className="linha-dado"><span>Folga de chegada</span><span>{decisao.arrival_slack_minutes == null ? '—' : `${comSinal(decisao.arrival_slack_minutes)} min`}</span></div>
               <div className="linha-dado"><span>Avisar agora?</span><span>{decisao.should_notify_now ? 'Sim' : 'Não'}</span></div>
-              <button className="botao botao-acao botao-largo" onClick={avaliar} disabled={ocupado}>
-                Avaliar e avisar
-              </button>
-              <RegistrarDeslocamento entrada={entrada} aoSalvar={(r) => { setResultado(r); carregar() }} />
+              {decisao.mode !== 'NOT_WAITING' && (
+                <>
+                  <button className="botao botao-acao botao-largo" onClick={avaliar} disabled={ocupado}>
+                    Avaliar e avisar
+                  </button>
+                  <RegistrarDeslocamento entrada={entrada} aoSalvar={(r) => { setResultado(r); carregar() }} />
+                </>
+              )}
             </section>
           )}
 
